@@ -105,6 +105,11 @@ pkgsUnfree.testers.runNixOSTest {
               };
             };
           };
+          metadataProvider = {
+            writeAudioTags = "newFiles";
+            scrubAudioTags = false;
+            embedCoverArt = false;
+          };
         };
       };
 
@@ -295,11 +300,12 @@ pkgsUnfree.testers.runNixOSTest {
     print(f"Delay profiles: {delay_profiles}")
     assert len(profiles_list) == 1, f"Expected 1 delay profile, found {len(profiles_list)}"
     assert profiles_list[0]['id'] == 1, "Expected default delay profile with id=1"
-    assert profiles_list[0]['enableUsenet'] == True, "Expected enableUsenet=true"
-    assert profiles_list[0]['enableTorrent'] == True, "Expected enableTorrent=true"
-    assert profiles_list[0]['preferredProtocol'] == 'torrent', "Expected preferredProtocol=torrent"
-    assert profiles_list[0]['usenetDelay'] == 0, "Expected usenetDelay=0"
-    assert profiles_list[0]['torrentDelay'] == 360, "Expected torrentDelay=360"
+    items = profiles_list[0]['items']
+    assert items[0]['protocol'] == 'TorrentDownloadProtocol', "Expected torrent to be the preferred (first) protocol"
+    assert all(i['allowed'] for i in items), "Expected both protocols allowed"
+    delays = {i['protocol']: i['delay'] for i in items}
+    assert delays['UsenetDownloadProtocol'] == 0, "Expected usenet delay=0"
+    assert delays['TorrentDownloadProtocol'] == 360, "Expected torrent delay=360"
     assert profiles_list[0]['order'] == 2147483647, "Expected order=2147483647"
     print("Default delay profile configured successfully!")
 
@@ -363,6 +369,20 @@ pkgsUnfree.testers.runNixOSTest {
         for name, value in fields.items():
             assert actual_fields[name] == value, f"{implementation}.{name} not set"
     print("Metadata configured successfully!")
+
+    machine.wait_for_unit("lidarr-metadataprovider.service", timeout=60)
+
+    metadata_provider = machine.succeed(
+        "curl -s -H 'X-Api-Key: 5678efgh5678efgh5678efgh5678efgh' "
+        "http://127.0.0.1:8686/api/v1/config/metadataprovider"
+    )
+    mp = json.loads(metadata_provider)
+    print(f"Metadata provider: {metadata_provider}")
+    assert mp['metadataSource'] == "", "metadataSource not set"
+    assert mp['writeAudioTags'] == 'newFiles', "writeAudioTags not set"
+    assert mp['scrubAudioTags'] == False, "scrubAudioTags not set"
+    assert mp['embedCoverArt'] == False, "embedCoverArt not set"
+    print("Metadata provider configured successfully!")
 
     machine.succeed("pgrep -u testuser Lidarr")
   '';

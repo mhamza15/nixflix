@@ -11,7 +11,8 @@ let
 in
 {
   imports = [
-    ./caddy
+    ./aurral
+    ./caddy.nix
     ./downloadarr
     ./flaresolverr.nix
     ./globals.nix
@@ -20,8 +21,10 @@ in
     ./maintainerr
     ./mountDependencies.nix
     ./navidrome
+    ./nginx.nix
     ./notif
     ./options.nix
+    ./pinchflat
     ./postgres.nix
     ./profilarr.nix
     ./prowlarr
@@ -84,20 +87,6 @@ in
       script = ''
         ${pkgs.systemd}/bin/systemd-tmpfiles --create
       '';
-    };
-
-    services.nginx = mkIf cfg.nginx.enable {
-      enable = true;
-      recommendedTlsSettings = true;
-      recommendedOptimisation = true;
-      recommendedGzipSettings = true;
-
-      virtualHosts."_" = {
-        default = true;
-        extraConfig = ''
-          return 444;
-        '';
-      };
     };
   };
 }

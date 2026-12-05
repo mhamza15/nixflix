@@ -1,0 +1,604 @@
+{
+  pkgs,
+  lib,
+  evalConfig,
+  assertTest,
+  check,
+  ...
+}:
+{
+  # Test that nixflix.sonarr options generate correct systemd units
+  sonarr-service-generation =
+    let
+      config = evalConfig [
+        {
+          nixflix = {
+            enable = true;
+            sonarr = {
+              enable = true;
+              user = "testuser";
+              config = {
+                hostConfig = {
+                  port = 8989;
+                  username = "admin";
+                  password._secret = "/run/secrets/sonarr-pass";
+                };
+                apiKey._secret = "/run/secrets/sonarr-api";
+                releaseProfiles = [
+                  {
+                    name = "Extended/Superfan";
+                    required = [ "extended" ];
+                    tags = [ "extended" ];
+                  }
+                ];
+                rootFolders = [ { path = "/media/tv"; } ];
+              };
+            };
+          };
+        }
+      ];
+      systemdUnits = config.config.systemd.services;
+      releaseProfilesService = systemdUnits.sonarr-releaseprofiles;
+      hasAllServices =
+        systemdUnits ? sonarr
+        && systemdUnits ? sonarr-config
+        && systemdUnits ? sonarr-rootfolders
+        && systemdUnits ? sonarr-releaseprofiles;
+      hasReleaseProfile =
+        lib.hasInfix "Extended/Superfan" releaseProfilesService.script
+        && lib.hasInfix "releaseprofile" releaseProfilesService.script;
+    in
+    assertTest "sonarr-service-generation" (hasAllServices && hasReleaseProfile);
+
+  # Test that nixflix.sonarr-anime options generate correct systemd units
+  sonarr-anime-service-generation =
+    let
+      config = evalConfig [
+        {
+          nixflix = {
+            enable = true;
+            sonarr-anime = {
+              enable = true;
+              user = "testuser";
+              config = {
+                hostConfig = {
+                  port = 8990;
+                  username = "admin";
+                  password._secret = "/run/secrets/sonarr-pass";
+                };
+                apiKey._secret = "/run/secrets/sonarr-api";
+                rootFolders = [ { path = "/media/anime"; } ];
+              };
+            };
+          };
+        }
+      ];
+      systemdUnits = config.config.systemd.services;
+      hasAllServices =
+        systemdUnits ? sonarr-anime
+        && systemdUnits ? sonarr-anime-config
+        && systemdUnits ? sonarr-anime-rootfolders;
+    in
+    assertTest "sonarr-anime-service-generation" hasAllServices;
+
+  # Test that radarr options generate correct systemd units
+  radarr-service-generation =
+    let
+      config = evalConfig [
+        {
+          nixflix = {
+            enable = true;
+            radarr = {
+              enable = true;
+              user = "testuser";
+              config = {
+                hostConfig = {
+                  port = 7878;
+                  username = "admin";
+                  password._secret = "/run/secrets/radarr-pass";
+                };
+                apiKey._secret = "/run/secrets/radarr-api";
+                rootFolders = [ { path = "/media/movies"; } ];
+              };
+            };
+          };
+        }
+      ];
+      systemdUnits = config.config.systemd.services;
+      hasAllServices =
+        systemdUnits ? radarr && systemdUnits ? radarr-config && systemdUnits ? radarr-rootfolders;
+    in
+    assertTest "radarr-service-generation" hasAllServices;
+
+  # Test that prowlarr with indexers generates correct systemd units
+  prowlarr-service-generation =
+    let
+      config = evalConfig [
+        {
+          nixflix = {
+            enable = true;
+            prowlarr = {
+              enable = true;
+              config = {
+                hostConfig = {
+                  port = 9696;
+                  username = "admin";
+                  password._secret = "/run/secrets/prowlarr-pass";
+                };
+                apiKey._secret = "/run/secrets/prowlarr-api";
+                indexers = [
+                  {
+                    name = "1337x";
+                    apiKey._secret = "/run/secrets/1337x-api";
+                  }
+                  {
+                    name = "My Tracker";
+                    schemaName = "Generic Torznab";
+                    trackerId._secret = "/run/secrets/tracker-id";
+                  }
+                  {
+                    name = "Other Tracker";
+                    schemaName = "Generic Torznab";
+                    baseUrl = "http://127.0.0.1:9117/other";
+                  }
+                ];
+              };
+            };
+          };
+        }
+      ];
+      systemdUnits = config.config.systemd.services;
+      indexersScript = systemdUnits.prowlarr-indexers.script;
+    in
+    pkgs.runCommand "unit-test-prowlarr-service-generation" { } ''
+      ${check "prowlarr services are generated" (
+        systemdUnits ? prowlarr && systemdUnits ? prowlarr-config && systemdUnits ? prowlarr-indexers
+      )}
+      ${check "schemaName is used for schema lookup" (
+        lib.hasInfix "--arg name 'Generic Torznab' '.[] | select(.name == $name)" indexersScript
+      )}
+      ${check "display names are applied to indexers from the same schema" (
+        lib.hasInfix "--arg name 'My Tracker' '.name = $name" indexersScript
+        && lib.hasInfix "--arg name 'Other Tracker' '.name = $name" indexersScript
+      )}
+      ${check "secrets are read at runtime" (
+        lib.hasInfix "--rawfile nixflixSecret1Content /run/secrets/1337x-api" indexersScript
+        && lib.hasInfix "--rawfile nixflixSecret0Content /run/secrets/tracker-id" indexersScript
+      )}
+      echo 'PASS: prowlarr-service-generation' > $out
+    '';
+
+  # Test that prowlarr with indexers generates correct systemd units
+  sabnzbd-service-generation =
+    let
+      config = evalConfig [
+        {
+          nixflix = {
+            enable = true;
+            usenetClients.sabnzbd = {
+              enable = true;
+              downloadsDir = "/downloads/usenet";
+              settings = {
+                misc = {
+                  api_key._secret = pkgs.writeText "sabnzbd-apikey" "testapikey123456789abcdef";
+                  nzb_key._secret = pkgs.writeText "sabnzbd-nzbkey" "testnzbkey123456789abcdef";
+                  port = 8080;
+                  host = "127.0.0.1";
+                  url_base = "/sabnzbd";
+                  ignore_samples = true;
+                  direct_unpack = false;
+                  article_tries = 5;
+                };
+                servers = [
+                  {
+                    name = "TestServer";
+                    host = "news.example.com";
+                    port = 563;
+                    username._secret = pkgs.writeText "eweka-username" "testuser";
+                    password._secret = pkgs.writeText "eweka-password" "testpass123";
+                    connections = 10;
+                    ssl = true;
+                    priority = 0;
+                  }
+                ];
+                categories = [
+                  {
+                    name = "tv";
+                    dir = "tv";
+                    priority = 0;
+                    pp = 3;
+                    script = "None";
+                  }
+                  {
+                    name = "movies";
+                    dir = "movies";
+                    priority = 1;
+                    pp = 2;
+                    script = "None";
+                  }
+                ];
+              };
+            };
+          };
+        }
+      ];
+      systemdUnits = config.config.systemd.services;
+      hasAllServices = systemdUnits ? sabnzbd;
+    in
+    assertTest "sabnzbd-service-generation" hasAllServices;
+
+  download-clients-no-reverse-proxy =
+    let
+      config = evalConfig [
+        {
+          nixflix = {
+            enable = true;
+            nginx.enable = false;
+
+            radarr = {
+              enable = true;
+              config = {
+                hostConfig = {
+                  port = 7878;
+                  username = "admin";
+                  password._secret = "/run/secrets/radarr-pass";
+                };
+                apiKey._secret = "/run/secrets/radarr-api";
+                rootFolders = [ { path = "/media/movies"; } ];
+              };
+            };
+
+            usenetClients.sabnzbd = {
+              enable = true;
+              settings.misc = {
+                api_key._secret = pkgs.writeText "sabnzbd-apikey" "testapikey123456789abcdef";
+                nzb_key._secret = pkgs.writeText "sabnzbd-nzbkey" "testnzbkey123456789abcdef";
+                port = 8080;
+                url_base = "/sabnzbd";
+              };
+            };
+
+            downloadarr.sabnzbd = {
+              removeCompletedDownloads = false;
+              removeFailedDownloads = true;
+              priority = 1;
+            };
+          };
+        }
+      ];
+      radarrCfg = config.config.nixflix.radarr;
+      sabnzbdCfg = config.config.nixflix.usenetClients.sabnzbd;
+      downloadClientsService = config.config.systemd.services."radarr-downloadclients";
+    in
+    pkgs.runCommand "unit-test-download-clients-no-reverse-proxy" { } ''
+      ${check "radarr bindAddress is 127.0.0.1 when nginx is disabled" (
+        radarrCfg.config.hostConfig.bindAddress == "127.0.0.1"
+      )}
+      ${check "radarr connectionAddress is 127.0.0.1 (not 0.0.0.0)" (
+        radarrCfg.connectionAddress == "127.0.0.1"
+      )}
+      ${check "sabnzbd connectionAddress is 127.0.0.1 (not 0.0.0.0)" (
+        sabnzbdCfg.connectionAddress == "127.0.0.1"
+      )}
+      ${check "radarr-downloadclients ExecStartPre uses connectionAddress" (
+        lib.hasInfix "127.0.0.1" downloadClientsService.serviceConfig.ExecStartPre
+      )}
+      ${check "radarr-downloadclients ExecStartPre does not use 0.0.0.0" (
+        !lib.hasInfix "0.0.0.0" downloadClientsService.serviceConfig.ExecStartPre
+      )}
+      ${check "radarr-downloadclients script uses connectionAddress" (
+        lib.hasInfix "127.0.0.1" downloadClientsService.script
+      )}
+      ${check "radarr-downloadclients script does not use 0.0.0.0" (
+        !lib.hasInfix "0.0.0.0" downloadClientsService.script
+      )}
+      ${check "apply_field_overrides merges top-level overrides (enable, freeform properties)" (
+        lib.hasInfix ". + \$overrides" downloadClientsService.script
+      )}
+      ${check "sabnzbd download client enable is passed through as a top-level override" (
+        lib.hasInfix ''"enable":true'' downloadClientsService.script
+      )}
+      ${check
+        "sabnzbd freeform properties (removeCompletedDownloads/removeFailedDownloads/priority) are passed through"
+        (
+          lib.hasInfix ''"removeCompletedDownloads":false'' downloadClientsService.script
+          && lib.hasInfix ''"removeFailedDownloads":true'' downloadClientsService.script
+          && lib.hasInfix ''"priority":1'' downloadClientsService.script
+        )
+      }
+      echo 'PASS: download-clients-no-reverse-proxy' > $out
+    '';
+
+  downloadarr-qbittorrent-username =
+    let
+      mkConfig =
+        serverConfig:
+        evalConfig [
+          {
+            nixflix = {
+              enable = true;
+              torrentClients.qbittorrent = {
+                enable = true;
+                password = "test123";
+                inherit serverConfig;
+              };
+            };
+          }
+        ];
+      defaultConfig = (mkConfig { }).config;
+      defaultUsername = defaultConfig.nixflix.downloadarr.qbittorrent.username;
+      customUsername =
+        (mkConfig { Preferences.WebUI.Username = "custom"; })
+        .config.nixflix.downloadarr.qbittorrent.username;
+    in
+    pkgs.runCommand "unit-test-downloadarr-qbittorrent-username" { } ''
+      ${check "qbittorrent username defaults to admin when WebUI.Username is unset" (
+        defaultUsername == "admin"
+      )}
+      ${check "qbittorrent serverConfig WebUI.Username defaults to admin" (
+        defaultConfig.services.qbittorrent.serverConfig.Preferences.WebUI.Username == "admin"
+      )}
+      ${check "qbittorrent username follows serverConfig WebUI.Username" (customUsername == "custom")}
+      echo 'PASS: downloadarr-qbittorrent-username' > $out
+    '';
+
+  downloadarr-prowlarr-category-mappings =
+    let
+      mkArr = port: {
+        enable = true;
+        config = {
+          hostConfig = {
+            inherit port;
+            username = "admin";
+            password._secret = "/run/secrets/arr-pass";
+          };
+          apiKey._secret = "/run/secrets/arr-api";
+        };
+      };
+      config = evalConfig [
+        {
+          nixflix = {
+            enable = true;
+            prowlarr = mkArr 9696;
+            sonarr = mkArr 8989;
+            sonarr-anime = mkArr 8990;
+            radarr = mkArr 7878;
+            torrentClients.qbittorrent = {
+              enable = true;
+              password = "test123";
+            };
+            downloadarr.qbittorrent.categories.radarr = "movies";
+          };
+        }
+      ];
+      units = config.config.systemd.services;
+      prowlarrScript = units.prowlarr-downloadclients.script;
+      radarrScript = units.radarr-downloadclients.script;
+      expected = builtins.toJSON [
+        {
+          clientCategory = "sonarr-anime";
+          categories = [ 5070 ];
+        }
+        {
+          clientCategory = "sonarr";
+          categories = [ 5000 ];
+        }
+        {
+          clientCategory = "movies";
+          categories = [ 2000 ];
+        }
+      ];
+    in
+    pkgs.runCommand "unit-test-downloadarr-prowlarr-category-mappings" { } ''
+      ${check "prowlarr client gets mappings for enabled services, anime first, using client categories" (
+        lib.hasInfix ''"categories":${expected}'' prowlarrScript
+      )}
+      ${check "prowlarr client keeps its own category" (
+        lib.hasInfix ''"category":"prowlarr"'' prowlarrScript
+      )}
+      ${check "mapping options are not sent to any service" (
+        !lib.hasInfix "prowlarrCategoryMappings" prowlarrScript
+        && !lib.hasInfix "prowlarrCategoryMappings" radarrScript
+      )}
+      ${check "non-prowlarr services get no mapped categories" (
+        !lib.hasInfix "clientCategory" radarrScript
+      )}
+      echo 'PASS: downloadarr-prowlarr-category-mappings' > $out
+    '';
+
+  # LoadCredential replaces the old -env root service; verify the generated unit
+  arr-load-credential =
+    let
+      config = evalConfig [
+        {
+          nixflix = {
+            enable = true;
+            sonarr = {
+              enable = true;
+              config = {
+                apiKey._secret = "/run/secrets/sonarr-api";
+                hostConfig = {
+                  port = 8989;
+                  username = "admin";
+                  password._secret = "/run/secrets/sonarr-pass";
+                };
+              };
+            };
+          };
+        }
+      ];
+      services = config.config.systemd.services;
+      svc = services.sonarr.serviceConfig;
+    in
+    pkgs.runCommand "unit-test-arr-load-credential" { } ''
+      ${check "sonarr-env service no longer exists" (!services ? sonarr-env)}
+      ${check "LoadCredential set for secret-ref apiKey" (
+        builtins.elem "apiKey:/run/secrets/sonarr-api" svc.LoadCredential
+      )}
+      ${check "no EnvironmentFile" (!svc ? EnvironmentFile)}
+      echo 'PASS: arr-load-credential' > $out
+    '';
+
+  # lidarr metadata/quality profile assertions: at least one profile must be present
+  lidarr-qualityprofiles-empty-assertion =
+    let
+      result = builtins.tryEval (
+        let
+          config = evalConfig [
+            {
+              nixflix = {
+                enable = true;
+                lidarr = {
+                  enable = true;
+                  config.qualityProfiles = [ ];
+                };
+              };
+            }
+          ];
+        in
+        config.config.system.build.toplevel.drvPath
+      );
+    in
+    assertTest "lidarr-qualityprofiles-empty-assertion" (!result.success);
+
+  lidarr-metadataprofiles-empty-assertion =
+    let
+      result = builtins.tryEval (
+        let
+          config = evalConfig [
+            {
+              nixflix = {
+                enable = true;
+                lidarr = {
+                  enable = true;
+                  config.metadataProfiles = [ ];
+                };
+              };
+            }
+          ];
+        in
+        config.config.system.build.toplevel.drvPath
+      );
+    in
+    assertTest "lidarr-metadataprofiles-empty-assertion" (!result.success);
+
+  # Data dirs hold API keys (config.xml, settings.json, databases), so no
+  # other local user may enter them.
+  state-dirs-private =
+    let
+      config = evalConfig [
+        {
+          nixflix = {
+            enable = true;
+            radarr = {
+              enable = true;
+              config.apiKey._secret = "/run/secrets/radarr-api";
+            };
+            sonarr = {
+              enable = true;
+              config.apiKey._secret = "/run/secrets/sonarr-api";
+            };
+            prowlarr = {
+              enable = true;
+              config.apiKey._secret = "/run/secrets/prowlarr-api";
+            };
+            seerr = {
+              enable = true;
+              apiKey._secret = "/run/secrets/seerr-api";
+              jellyfin = {
+                adminUsername = "admin";
+                adminPassword = "password";
+              };
+            };
+            maintainerr.enable = true;
+          };
+        }
+      ];
+      cfg = config.config;
+      inherit (cfg.systemd.tmpfiles) settings;
+      mode = svc: dir: settings."10-${svc}".${dir}.d.mode;
+    in
+    pkgs.runCommand "unit-test-state-dirs-private" { } ''
+      ${check "radarr dataDir 0700" (mode "radarr" cfg.nixflix.radarr.dataDir == "0700")}
+      ${check "sonarr dataDir 0700" (mode "sonarr" cfg.nixflix.sonarr.dataDir == "0700")}
+      ${check "prowlarr dataDir 0700" (mode "prowlarr" cfg.nixflix.prowlarr.dataDir == "0700")}
+      ${check "seerr dataDir 0700" (mode "seerr" cfg.nixflix.seerr.dataDir == "0700")}
+      ${check "maintainerr dataDir 0700" (mode "maintainerr" cfg.nixflix.maintainerr.dataDir == "0700")}
+      echo 'PASS: state-dirs-private' > $out
+    '';
+
+  arr-unmanaged-media-dirs =
+    let
+      config = evalConfig [
+        {
+          nixflix = {
+            enable = true;
+            sonarr = {
+              enable = true;
+              manageMediaDirs = false;
+              mediaDirs = [ "/mnt/remote/tv" ];
+              config.apiKey._secret = "/run/secrets/sonarr-api";
+            };
+            radarr = {
+              enable = true;
+              mediaDirs = [ "/srv/media/movies" ];
+              config.apiKey._secret = "/run/secrets/radarr-api";
+            };
+          };
+        }
+      ];
+      tmpfiles = config.config.systemd.tmpfiles.settings;
+      sonarrUnit = config.config.systemd.services.sonarr.serviceConfig;
+    in
+    pkgs.runCommand "unit-test-arr-unmanaged-media-dirs" { } ''
+      ${check "unmanaged sonarr has no tmpfiles rule for its media dir" (
+        !(tmpfiles ? "10-sonarr" && tmpfiles."10-sonarr" ? "/mnt/remote/tv")
+      )}
+      ${check "unmanaged sonarr still joins the media group" (
+        lib.elem "media" sonarrUnit.SupplementaryGroups
+      )}
+      ${check "managed radarr keeps its tmpfiles rule" (
+        tmpfiles."10-radarr"."/srv/media/movies".d.mode == "0775"
+      )}
+      echo 'PASS: arr-unmanaged-media-dirs' > $out
+    '';
+
+  mount-dependencies-bind-media-services =
+    let
+      config = evalConfig [
+        {
+          nixflix = {
+            enable = true;
+            serviceDependencies = [ "media-mount.service" ];
+            mountDependencies = [ "media-mount.service" ];
+            sonarr = {
+              enable = true;
+              config.apiKey._secret = "/run/secrets/sonarr-api";
+            };
+            jellyfin = {
+              enable = true;
+              apiKey = "test-jellyfin-key";
+            };
+            usenetClients.sabnzbd = {
+              enable = true;
+              settings.misc = {
+                api_key = "testapikey123456789abcdef";
+                nzb_key = "testnzbkey123456789abcdef";
+              };
+            };
+          };
+        }
+      ];
+      units = config.config.systemd.services;
+      boundTo = unit: lib.elem "media-mount.service" (units.${unit}.bindsTo or [ ]);
+    in
+    pkgs.runCommand "unit-test-mount-dependencies-bind-media-services" { } ''
+      ${check "sonarr is bound to the mount" (boundTo "sonarr")}
+      ${check "jellyfin is bound to the mount" (boundTo "jellyfin")}
+      ${check "sabnzbd is bound to the mount" (boundTo "sabnzbd")}
+      ${check "sonarr still orders after the mount" (lib.elem "media-mount.service" units.sonarr.after)}
+      ${check "a config oneshot is not bound" (!(boundTo "sonarr-config"))}
+      ${check "a disabled service adds no unit" (!(units ? radarr))}
+      echo 'PASS: mount-dependencies-bind-media-services' > $out
+    '';
+}

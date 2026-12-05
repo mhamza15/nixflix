@@ -10,7 +10,9 @@ let
   inherit (config) nixflix;
   cfg = nixflix.seerr;
 
-  authUtil = import ./authUtil.nix { inherit lib pkgs cfg; };
+  mkSecureCurl = import ../../lib/mk-secure-curl.nix { inherit lib pkgs; };
+
+  cookieFile = "/run/seerr/auth-cookie";
   librarySync = import ./librarySync.nix { inherit lib pkgs cfg; };
   baseUrl = "http://${cfg.connectionAddress}:${toString cfg.port}";
   jqSetupSecrets = secrets.mkJqSecretArgs { password = cfg.jellyfin.adminPassword; };
@@ -19,8 +21,20 @@ in
   config = mkIf (nixflix.enable && cfg.enable) {
     systemd.services.seerr-setup = {
       description = "Complete Seerr initial setup with Jellyfin";
-      after = [ "seerr.service" ] ++ optional nixflix.jellyfin.enable "jellyfin-setup-wizard.service";
-      requires = [ "seerr.service" ] ++ optional nixflix.jellyfin.enable "jellyfin-setup-wizard.service";
+      after = [
+        "seerr.service"
+      ]
+      ++ optionals nixflix.jellyfin.enable [
+        "jellyfin-setup-wizard.service"
+        "jellyfin-libraries.service"
+      ];
+      requires = [
+        "seerr.service"
+      ]
+      ++ optionals nixflix.jellyfin.enable [
+        "jellyfin-setup-wizard.service"
+        "jellyfin-libraries.service"
+      ];
       wantedBy = [ "multi-user.target" ];
 
       serviceConfig = {
@@ -46,9 +60,19 @@ in
         IS_INITIALIZED=$(echo "$STATUS_RESPONSE" | ${pkgs.jq}/bin/jq -r '.initialized // false')
 
         if [ "$IS_INITIALIZED" = "true" ]; then
-          echo "Seerr is already initialized"
-          source ${authUtil.authScript}
-          exit 0
+          ADMIN_HTTP_CODE=$(${
+            mkSecureCurl cfg.apiKey {
+              url = "$BASE_URL/api/v1/settings/main";
+              extraArgs = ''-o /dev/null -w "%{http_code}"'';
+            }
+          })
+
+          if [ "$ADMIN_HTTP_CODE" = "200" ]; then
+            echo "Seerr is already initialized"
+            exit 0
+          fi
+
+          echo "Seerr is initialized but its database has no admin user (HTTP $ADMIN_HTTP_CODE); re-running setup..."
         fi
 
         echo "Running initial setup..."
@@ -76,7 +100,7 @@ in
 
         echo "Connecting to Jellyfin..."
         SETUP_RESPONSE=$(${pkgs.curl}/bin/curl -s -X POST \
-          -c "${authUtil.cookieFile}" \
+          -c "${cookieFile}" \
           -H "Content-Type: application/json" \
           -d "$SETUP_PAYLOAD" \
           -w "\n%{http_code}" \
@@ -91,10 +115,11 @@ in
           if [ "$SETUP_ERROR" = "Jellyfin hostname already configured" ]; then
             # Seerr persists the hostname before later steps run; retry without it to re-login.
             echo "Jellyfin hostname already configured from a previous run; retrying login..."
+            RETRIED_LOGIN=1
             RETRY_PAYLOAD=$(echo "$SETUP_PAYLOAD" | ${pkgs.jq}/bin/jq 'del(.hostname)')
 
             SETUP_RESPONSE=$(${pkgs.curl}/bin/curl -s -X POST \
-              -c "${authUtil.cookieFile}" \
+              -c "${cookieFile}" \
               -H "Content-Type: application/json" \
               -d "$RETRY_PAYLOAD" \
               -w "\n%{http_code}" \
@@ -111,16 +136,31 @@ in
           exit 1
         fi
 
-        chmod 600 "${authUtil.cookieFile}"
+        chmod 600 "${cookieFile}"
         echo "Successfully connected to Jellyfin"
 
+        # A login that creates the admin user resets Seerr's Jellyfin hostname to the (omitted) one.
+        if [ "''${RETRIED_LOGIN:-0}" = "1" ]; then
+          JELLYFIN_SETTINGS=$(echo "$SETUP_PAYLOAD" | ${pkgs.jq}/bin/jq '{ip: .hostname, port, useSsl, urlBase}')
+          JELLYFIN_HTTP_CODE=$(${pkgs.curl}/bin/curl -s -o /dev/null -w "%{http_code}" -X POST \
+            -b "${cookieFile}" \
+            -H "Content-Type: application/json" \
+            -d "$JELLYFIN_SETTINGS" \
+            "$BASE_URL/api/v1/settings/jellyfin")
+
+          if [ "$JELLYFIN_HTTP_CODE" != "200" ]; then
+            echo "Failed to restore Jellyfin connection settings (HTTP $JELLYFIN_HTTP_CODE)" >&2
+            exit 1
+          fi
+        fi
+
         # Step 2: Fetch and enable libraries BEFORE sync
-        source ${librarySync ''-b "${authUtil.cookieFile}"''}
+        source ${librarySync { extraArgs = ''-b "${cookieFile}"''; }}
 
         # Step 3: Complete initialization steps
         echo "Initializing settings..."
         INIT_RESPONSE=$(${pkgs.curl}/bin/curl -s -X POST \
-          -b "${authUtil.cookieFile}" \
+          -b "${cookieFile}" \
           -H "Content-Type: application/json" \
           -w "\n%{http_code}" \
           "$BASE_URL/api/v1/settings/initialize")
@@ -134,7 +174,7 @@ in
 
         echo "Setting locale..."
         LOCALE_RESPONSE=$(${pkgs.curl}/bin/curl -s -X POST \
-          -b "${authUtil.cookieFile}" \
+          -b "${cookieFile}" \
           -H "Content-Type: application/json" \
           -d '{"locale":"en"}' \
           -w "\n%{http_code}" \
@@ -149,7 +189,7 @@ in
 
         echo "Syncing with Jellyfin..."
         SYNC_RESPONSE=$(${pkgs.curl}/bin/curl -s -X POST \
-          -b "${authUtil.cookieFile}" \
+          -b "${cookieFile}" \
           -H "Content-Type: application/json" \
           -w "\n%{http_code}" \
           "$BASE_URL/api/v1/settings/jellyfin/sync")
@@ -162,7 +202,6 @@ in
           echo "$SYNC_RESPONSE" | head -n-1
         fi
 
-        source ${authUtil.authScript}
         echo "Seerr setup completed successfully"
       '';
     };

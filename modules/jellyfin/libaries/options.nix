@@ -120,7 +120,13 @@ let
 
       enableRealtimeMonitor = mkOption {
         type = types.bool;
-        default = !config.nixflix.notif.jellyfin.enable;
+        default =
+          !any (s: config.nixflix.notif.jellyfin.${s}.enable) [
+            "sonarr"
+            "sonarr-anime"
+            "radarr"
+            "lidarr"
+          ];
         description = "Monitor the library folders for file changes in real-time";
       };
 
@@ -396,12 +402,25 @@ in
 
       - Shows: Created when Sonarr is enabled
       - Movies: Created when Radarr is enabled
-      - Music: Created when Lidarr is enabled
+      - Music: Created when Lidarr or Aurral is enabled, covering both of their folders.
+        Real-time monitoring is on by default with Aurral, since nothing tells Jellyfin when
+        Aurral downloads
       - Anime: Created when either Sonarr anime or Radarr anime is enabled
+      - YouTube: Created when Pinchflat is enabled, pointing at `nixflix.pinchflat.showsDir`
+        (`<nixflix.pinchflat.mediaDir>/shows` by default). A TV shows library that reads
+        Pinchflat's NFO files and posters, with no remote metadata or image fetchers for
+        series, seasons and episodes. Give your Pinchflat sources the "Media Center" media
+        profile preset as-is: it writes `/shows/<channel>/...`, so each channel is a show
+        of the library. Turn on the preset's "Create NFO data" (behind Pinchflat's free
+        "Pro" switch), or episodes get their titles from the file name alone. Pinchflat's
+        "Music" preset writes `<mediaDir>/music/...`, which this library does not pick up.
+        To change the YouTube fetchers, set `nixflix.jellyfin.libraries.YouTube.typeOptions`;
+        your list replaces the derived one.
+        Seerr leaves it out via `nixflix.seerr.jellyfin.excludeLibraries`
 
       Each derived field is a `lib.mkDefault`, so a user value for `paths` or `typeOptions`
       replaces the derived one instead of merging with it. Default libraries can be removed
-      with the following: `nixflix.jellyfin.libraries.Movies = lib.mkForce {};`
+      with the following: `nixflix.jellyfin.libraries.Movies = lib.mkForce null;`
     '';
     type = types.attrsOf (types.nullOr libraryModule);
     default = { };
@@ -588,9 +607,58 @@ in
       ];
     };
 
-    Music = mkIf (config.nixflix.lidarr.enable or false) {
+    Music = mkIf ((config.nixflix.lidarr.enable or false) || (config.nixflix.aurral.enable or false)) {
       collectionType = mkDefault "music";
-      paths = mkDefault config.nixflix.lidarr.mediaDirs;
+      paths = mkDefault (
+        unique (
+          optionals (config.nixflix.lidarr.enable or false) config.nixflix.lidarr.mediaDirs
+          ++ optional (config.nixflix.aurral.enable or false) config.nixflix.aurral.libraryDir
+        )
+      );
+      enableRealtimeMonitor = mkIf (config.nixflix.aurral.enable or false) (mkDefault true);
+    };
+
+    # Pinchflat's "Media Center" profile lays a channel out as a show with
+    # season-by-year folders and writes tvshow.nfo/episode NFOs keyed by YouTube
+    # ID, so this is a tvshows library read from those NFOs. Remote fetchers are
+    # listed empty on purpose: a type with no typeOptions entry falls back to
+    # Jellyfin's defaults, which would match channels against TMDB/OMDb.
+    YouTube = mkIf (config.nixflix.pinchflat.enable or false) {
+      collectionType = mkDefault "tvshows";
+      paths = mkDefault [ config.nixflix.pinchflat.showsDir ];
+      # Nothing tells Jellyfin when Pinchflat downloads (unlike the Starr
+      # notifications), so watch the folder instead of waiting for a scheduled scan
+      enableRealtimeMonitor = mkDefault true;
+
+      typeOptions = mkDefault [
+        {
+          type = "Series";
+          imageFetchers = [ ];
+          imageFetcherOrder = [ ];
+          metadataFetchers = [ ];
+          metadataFetcherOrder = [ ];
+        }
+        {
+          type = "Season";
+          imageFetchers = [ ];
+          imageFetcherOrder = [ ];
+          metadataFetchers = [ ];
+          metadataFetcherOrder = [ ];
+        }
+        {
+          type = "Episode";
+          imageFetchers = [
+            "Embedded Image Extractor"
+            "Screen Grabber"
+          ];
+          imageFetcherOrder = [
+            "Embedded Image Extractor"
+            "Screen Grabber"
+          ];
+          metadataFetchers = [ ];
+          metadataFetcherOrder = [ ];
+        }
+      ];
     };
   };
 }

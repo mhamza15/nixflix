@@ -24,6 +24,18 @@ in
       '';
     };
 
+    postgres.password = secrets.mkSecretOption {
+      nullable = true;
+      default = null;
+      description = ''
+        Password Seerr uses to connect to the external PostgreSQL server set in
+        `nixflix.postgres.host`. Required when that option is set, ignored for
+        the local server. Seerr connects as the role `nixflix.seerr.user` to a
+        database of the same name, which must already exist (see
+        `nixflix.postgres.host`).
+      '';
+    };
+
     externalUrlScheme = mkOption {
       type = types.nullOr types.str;
       default = null;
@@ -57,6 +69,22 @@ in
       type = types.port;
       default = 5055;
       description = "Port on which Seerr listens";
+    };
+
+    bindAddress = mkOption {
+      type = types.str;
+      default =
+        if config.nixflix.vpn.enable && config.nixflix.seerr.vpn.enable then
+          config.vpnNamespaces.${config.nixflix.seerr.vpn.namespace}.namespaceAddress
+        else
+          "127.0.0.1";
+      defaultText = literalExpression ''
+        if config.nixflix.vpn.enable && config.nixflix.seerr.vpn.enable
+        then config.vpnNamespaces.$${config.nixflix.seerr.vpn.namespace}.namespaceAddress
+        else "127.0.0.1"
+      '';
+      example = "0.0.0.0";
+      description = "Address Seerr listens on.";
     };
 
     openFirewall = mkOption {
@@ -104,10 +132,10 @@ in
       type = types.str;
       readOnly = true;
       default =
-        if config.nixflix.vpn.enable && config.nixflix.seerr.vpn.enable then
-          config.vpnNamespaces.${config.nixflix.seerr.vpn.namespace}.namespaceAddress
+        if config.nixflix.seerr.bindAddress == "0.0.0.0" then
+          "127.0.0.1"
         else
-          "127.0.0.1";
+          config.nixflix.seerr.bindAddress;
       description = "Address for connecting to this service.";
     };
   };

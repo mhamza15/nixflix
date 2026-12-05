@@ -6,6 +6,87 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Added Aurral configuration ([#378](https://github.com/kiriwalawren/nixflix/pull/378))
+- `nixflix.navidrome.libraries` adds Navidrome libraries beyond `settings.MusicFolder`. `navidrome-libraries.service` creates them, gives existing non-admin users access to new ones, scans them, and deletes the ones it created once they are removed from config (music files are left alone) ([#378](https://github.com/kiriwalawren/nixflix/pull/378))
+- Add provider-agnostic OIDC host configuration for Radarr and Sonarr ([#431](https://github.com/kiriwalawren/nixflix/pull/431))
+- `nixflix.seerr.bindAddress` and `nixflix.maintainerr.bindAddress` set the address each web UI listens on (default `127.0.0.1`, or the VPN namespace address when confined), and the derived `connectionAddress` follows it ([#438](https://github.com/kiriwalawren/nixflix/issues/438))
+- `nixflix.downloadarr.<client>.prowlarrCategoryMappings` sets Prowlarr's "Mapped Categories" on each download client, so a release grabbed from Prowlarr's Search page goes to the category Sonarr, Sonarr Anime, Radarr or Lidarr imports from. It defaults to TV (5000), TV/Anime (5070), Movies (2000) and Audio (3000) for each enabled service, and replaces mappings set in Prowlarr's UI ([#437](https://github.com/kiriwalawren/nixflix/issues/437))
+
+### Fixed
+
+- Defining a Jellyfin `Music` library without enabling Lidarr no longer turns off real-time monitoring for every Jellyfin library. `nixflix.notif.jellyfin.lidarr.enable` now also requires `nixflix.lidarr.enable` ([#378](https://github.com/kiriwalawren/nixflix/pull/378))
+- Fix prowlarr service race conditions
+- Fix VPN-confined services losing DNS until restarted when the host's systemd-resolved configuration changes ([#436](https://github.com/kiriwalawren/nixflix/pull/436))
+- Fix qBittorrent download client failing when no WebUI username is set ([#439](https://github.com/kiriwalawren/nixflix/issues/439))
+- Fix `services.navidrome.plugins` deprecation warning on newer nixpkgs. Custom plugin packages must now install to `$out/share/plugins/<name>.ndp`
+
+## [6.0.0] - 2026-11-16
+
+### Breaking
+
+- `nixflix.vpn` options now match VPN-Confinement's, which removes the evaluation warnings shown when `nixflix.vpn` is enabled ([#427](https://github.com/kiriwalawren/nixflix/issues/427)):
+  - `nixflix.vpn.accessibleFrom` is renamed to `nixflix.vpn.allowedIngress`. The old name still works but prints a warning
+  - `nixflix.vpn.openVPNPorts` is removed in favour of `nixflix.vpn.allowedTCPPorts` and `nixflix.vpn.allowedUDPPorts`, which take plain port numbers. A port with `protocol = "both"` goes in both lists. Setting `openVPNPorts` is an evaluation error
+
+### Added
+
+- `nixflix.postgres.host` and `nixflix.postgres.port` to use an existing (e.g. remote) PostgreSQL server instead of a local one. Each service's password is set with `nixflix.[sonarr|sonarr-anime|radarr|lidarr|prowlarr|seerr].postgres.password`, and the roles and databases must be created on the server beforehand. See the `nixflix.postgres.host` option docs ([#290](https://github.com/kiriwalawren/nixflix/issues/290))
+- `nixflix.notif.ntfy.topics` accepts `{ _secret = ...; }` entries ([#418](https://github.com/kiriwalawren/nixflix/issues/418))
+- `nixflix.pinchflat` module for [Pinchflat-NGX](https://github.com/TheBadFella/Pinchflat-NGX), a self-hosted YouTube media manager, with reverse proxy and VPN support. Videos download to `<nixflix.mediaDir>/youtube` by default, and enabling it with Jellyfin creates a `nixflix.jellyfin.libraries.YouTube` TV shows library on `nixflix.pinchflat.showsDir` (default `<nixflix.pinchflat.mediaDir>/shows`, where Pinchflat's stock "Media Center" preset puts each channel) that reads Pinchflat's NFO metadata, with no remote metadata or image fetchers for series, seasons and episodes. The new `nixflix.seerr.jellyfin.excludeLibraries` option (default `[ "YouTube" ]` when Pinchflat is enabled) keeps that library out of Seerr, with both `enableAllLibraries` and `libraryFilter` ([#412](https://github.com/kiriwalawren/nixflix/pull/412))
+
+### Fixed
+
+- Fixed Navidrome unable to write the media directory, preventing lyrics being saved ([#428](https://github.com/kiriwalawren/nixflix/pull/428))
+- Documentation only: the `nixflix.jellyfin.libraries` option description now says to remove a default library with `lib.mkForce null`. The `lib.mkForce {}` it showed before fails evaluation because `collectionType` and `paths` have no default. No module behavior changed
+
+## [5.0.0] - 2026-11-11
+
+### Breaking
+
+- `nixflix.notif.<connector>.enable` is removed, and notif service blocks are opt-in: a connector is only configured on a service (`sonarr`, `sonarr-anime`, `radarr`, `lidarr` or `seerr`) once that block sets `enable = true` (e.g. `nixflix.notif.ntfy.sonarr.enable = true`), so services nixflix adds later stay off until you turn them on. Setting the connector-level `enable` is an evaluation error that points to the service blocks. An `ntfy` connector that relied on its default services now does nothing until you enable its blocks. `jellyfin` and `subsonic` blocks still default to on when Jellyfin or Navidrome is enabled. ([#415](https://github.com/kiriwalawren/nixflix/pull/415))
+- `nixflix.notif.ntfy.tags` (ntfy tags and emojis) is renamed to `nixflix.notif.ntfy.ntfyTags`. `tags` on every notif connector now sets Starr tags instead, so an unchanged `ntfy.tags = [ "warning" ]` creates a Starr tag named `warning` and restricts the connection to it ([#415](https://github.com/kiriwalawren/nixflix/pull/415))
+- Starr tags on notif connectors, including `nixflix.notif.extraNotifications`, are now given as tag labels rather than tag IDs ([#415](https://github.com/kiriwalawren/nixflix/pull/415))
+- `nixflix.notif.ntfy.username` is renamed to `nixflix.notif.ntfy.userName`, the name of the Starr field. The old option was never applied, and setting it is now an evaluation error that points to `userName` ([#415](https://github.com/kiriwalawren/nixflix/pull/415))
+- The `nixflix.notif.<jellyfin|ntfy|subsonic>.triggers.<service>` list form is replaced by the boolean trigger options in each service block (e.g. `nixflix.notif.jellyfin.sonarr.onGrab`). Setting it is now an evaluation error ([#415](https://github.com/kiriwalawren/nixflix/pull/415))
+- `nixflix.notif.<connector>.services` is removed. Each service block now has an `enable` option instead (e.g. `nixflix.notif.gotify.radarr.enable = true`), and setting `services` is an evaluation error. ([#415](https://github.com/kiriwalawren/nixflix/pull/415))
+- `nixflix.notif.extraNotifications` entries use the same per-service blocks as the typed connectors: an entry is configured on a service once its block sets `enable = true`, its triggers are booleans in that block (e.g. `radarr = { enable = true; onGrab = true; };`), and fields set in a block override the top-level value for that service. Setting `enable`, `services` or `triggers` on an entry is an evaluation error, and `dependencies` is now optional ([#415](https://github.com/kiriwalawren/nixflix/pull/415))
+- `lidarr-delayprofiles.service` no longer fails with HTTP 400 on Lidarr 3.1.6 and newer, which replaced the flat `enableUsenet`/`enableTorrent`/`preferredProtocol`/`usenetDelay`/`torrentDelay` delay profile fields with an `items` list. The existing `nixflix.lidarr.config.delayProfiles` options are converted to the new shape automatically
+  - Update `nixpkgs` to resolve
+
+### Added
+
+- `nixflix.vpn.allowedEgress` to let VPN-confined services reach addresses outside the tunnel, such as an external PostgreSQL server
+- Lidarr metadata provider service that configures audio tag writing (`writeAudioTags`, `scrubAudioTags`, `embedCoverArt`) and the metadata source via `nixflix.lidarr.config.metadataProvider` ([#335](https://github.com/kiriwalawren/nixflix/issues/335))
+- `nixflix.nginx.sslCertificate`/`sslCertificateKey` and `nixflix.caddy.tls.certFile`/`keyFile` path options for using an existing (e.g. self-signed) certificate on all nixflix virtual hosts ([#332](https://github.com/kiriwalawren/nixflix/issues/332))
+- Notif connectors for every Starr notification type except Trakt: `apprise`, `customScript`, `discord`, `email`, `gotify`, `join`, `kodi`, `mailgun`, `notifiarr`, `plex`, `prowl`, `pushbullet`, `pushcut`, `pushover`, `pushsafer`, `sendgrid`, `signal`, `simplepush`, `slack`, `synologyIndexer`, `telegram`, `twitter` and `webhook` (including typed `webhook.headers`, whose values can be `_secret` files; Apprise's own tags field is `apprise.appriseTags`) ([#415](https://github.com/kiriwalawren/nixflix/pull/415))
+- Notif connector options are strongly typed per Starr service. Triggers are booleans set in a `sonarr`/`sonarr-anime`/`radarr`/`lidarr` block (e.g. `nixflix.notif.gotify.sonarr.onGrab`). Fields every service supports are set on the connector itself, and the ones only some services support are set in the service block (e.g. `nixflix.notif.gotify.sonarr.includeSeriesPoster`). Each service block can also override any connector-level field for that service only (e.g. `nixflix.notif.discord.sonarr-anime.webHookUrl`) and is turned on for that service with `enable = true`, and Discord posts as each service's name (Sonarr, Sonarr Anime, Radarr, Lidarr) by default. Triggers default to what the Starr UI pre-selects when adding a connection ([#415](https://github.com/kiriwalawren/nixflix/pull/415))
+- Seerr notifications through Notif: `discord`, `email`, `gotify`, `ntfy`, `pushbullet`, `pushover`, `slack`, `telegram` and `webhook` gain a `seerr` block (e.g. `nixflix.notif.discord.seerr`, turned on with `seerr.enable = true`) that reuses the connector's option names, plus Seerr-only options and one boolean per Seerr notification type (all on by default), and a new Seerr-only `webpush` connector. Missing fields that Seerr requires are evaluation errors, and Seerr agents that no enabled connector targets are disabled ([#417](https://github.com/kiriwalawren/nixflix/issues/417))
+- `tags` option on every notif connector that restricts the connection to items with those Starr tags. Tags are given by label and created if they don't exist yet ([#415](https://github.com/kiriwalawren/nixflix/pull/415))
+- `includeHealthWarnings` option in every Starr service block that has an `onHealthIssue` trigger (e.g. `nixflix.notif.gotify.radarr.includeHealthWarnings`), plus `useSsl`, `urlBase`, `notify` and `updateLibrary` on `jellyfin` and `subsonic`, and `mapFrom`/`mapTo` in `jellyfin.sonarr`/`jellyfin.radarr` ([#415](https://github.com/kiriwalawren/nixflix/pull/415))
+
+### Fixed
+
+- Notif connector fields that should be secret were no working, all fields are now treated as potentially secret ([#414](https://github.com/kiriwalawren/nixflix/pull/414))
+- Enabling `nixflix.caddy` with `nixflix.theme.enable` no longer fails to build with a `caddy-src-with-plugins` hash mismatch. The plugin source was generated by `caddy.withPlugins` with your nixpkgs' Caddy, Go and xcaddy versions, so the pinned hash only matched one nixpkgs revision. The themed Caddy is now built from a pinned `go.mod`/`go.sum` and builds the same against any nixpkgs ([#328](https://github.com/kiriwalawren/nixflix/issues/328))
+
+### Changed
+
+- With `nixflix.theme.enable` and `nixflix.caddy.enable`, the Caddy version is now pinned by nixflix (currently 2.11.9) rather than following your nixpkgs. Without theming, `pkgs.caddy` is still used
+
+## [4.0.1] - 2026-11-5
+
+### Fixed
+
+- `[sonarr|radarr|lidarr]-notifications.service` no longer fails with HTTP 400 when `nixflix.jellyfin.network.localNetworkAddresses = [ "0.0.0.0" ]` (or `"::"`). The Jellyfin notifications, and Seerr's and Maintainerr's Jellyfin connections, now use `127.0.0.1` in that case instead of the wildcard address ([#402](https://github.com/kiriwalawren/nixflix/issues/402))
+
+## [4.0.0] - 2026-11-03
+
+### Breaking
+
+- Web UIs now bind to `127.0.0.1` (loopback) by default, so services are no longer reachable from your network unless you expose them explicitly: set the service's bind option to `0.0.0.0` or your LAN IP (e.g. `nixflix.[radarr|sonarr|lidarr|sonarr-anime|prowlarr].config.hostConfig.bindAddress`, `nixflix.jellyfin.network.localNetworkAddresses`, `nixflix.navidrome.settings.Address`, `nixflix.torrentClients.qbittorrent.serverConfig.Preferences.WebUI.Address`, `nixflix.usenetClients.sabnzbd.settings.misc.host`, `nixflix.slskd.settings.web.ip_address`), or put the built-in reverse proxy in front (`nixflix.nginx.enable` / `nixflix.caddy.enable`). Services confined to the VPN namespace keep binding to the namespace address. ([#364](https://github.com/kiriwalawren/nixflix/issues/364))
+
 ### Changed
 
 - Jellyfin plugins whose `targetAbi` is older than 12 are no longer excluded on Jellyfin 12+. `targetAbi` is now treated purely as the minimum supported Jellyfin version, matching Jellyfin's own check, which grows the plugins available under `nixflix.jellyfin.plugins` from 179 to 330
@@ -14,6 +95,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `nixflix.jellyfin.users.<name>.policy.enabledFolders` to restrict a user to specific Jellyfin libraries by name instead of giving every user access to all of them. `policy.enableAllFolders` now defaults to `false` when `enabledFolders` is set. Note that a user with `enableAllFolders = false` and `mutable = false` now has their library selection overwritten from Nix on every rebuild
+- `nixflix.jellyfin.liveTv` to declare Live TV M3U tuners (IPTV playlists) and XMLTV guides ([#391](https://github.com/kiriwalawren/nixflix/issues/391))
+- `nixflix.usenetClients.sabnzbd.settings.rss` to declare SABnzbd RSS feeds and their filters. Feed URLs can be `_secret` files. ([#389](https://github.com/kiriwalawren/nixflix/pull/389))
 - Added Navidrome plugin support ([#372](https://github.com/kiriwalawren/nixflix/pull/372))
 - `nixflix.seerr` now asserts that the Seerr package in use is 3.5.0 or newer, failing evaluation with an actionable message instead of a bare `seerr-setup.service` `status=22` during activation. `nixflix.seerr.package` defaults to `pkgs.seerr` from your own nixpkgs rather than the nixpkgs nixflix pins, so this applies whether or not you set the option — update your nixpkgs, or set `nixflix.seerr.package` to a 3.5.0+ build. Seerr library calls also report their HTTP status on failure rather than exiting on a bare `curl -f` code
 - `nixflix.<sonarr|sonarr-anime|radarr|lidarr>.config.metadata` to configure metadata consumers (Settings → Metadata), e.g. Plex series match files and episode mappings ([#373](https://github.com/kiriwalawren/nixflix/pull/373))
@@ -25,6 +109,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Radarr, Sonarr, Sonarr Anime, Lidarr, Prowlarr, Seerr and Maintainerr data directories are now `0700` instead of `0755`. Their API keys (`config.xml`, Seerr's `settings.json`, Maintainerr's database) were readable by every local user: the \*arr units run with `UMask=0002`, so `config.xml` was `0664`. Existing installs are fixed on the next activation. ([#392](https://github.com/kiriwalawren/nixflix/pull/392))
+- SABnzbd: a `_secret` inside a list value was written triple-quoted, which ConfigObj cannot parse in a list: two secrets were silently read as one garbled string, and a single one with a trailing comma failed to parse. List items now use a list-safe quote. ([#389](https://github.com/kiriwalawren/nixflix/pull/389))
 - Fix Seerr failure for "Jelyfin hostname already configured" error ([#265](https://github.com/kiriwalawren/nixflix/issues/265))
 - Fix Jellyfin library sync/enable on Seerr 3.5.0+ by switching to the new `POST /settings/jellyfin/library/sync` and per-library `PUT /settings/jellyfin/library/:id` endpoints, replacing the removed `?sync=true`/`?enable=ids` query params ([#385](https://github.com/kiriwalawren/nixflix/issues/385))
 - Restore top-level overrides (e.g. `enable`, `priority`, `tags`, `removeCompletedDownloads`/`removeFailedDownloads` for download clients, `includeHealthWarnings` for Notif) that were silently dropped by the Connect triggers fix in [#381](https://github.com/kiriwalawren/nixflix/pull/381) ([#383](https://github.com/kiriwalawren/nixflix/issues/383))

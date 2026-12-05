@@ -8,6 +8,7 @@ apiKeyValue:
   extraArgs ? "",
   silent ? true,
   apiKeyHeader ? "X-Api-Key",
+  apiKeyTemplate ? "{{apiKey:trim}}",
 }:
 let
   secrets = import ./secrets { inherit lib; };
@@ -24,13 +25,13 @@ let
       "--variable apiKey=${lib.escapeShellArg (toString apiKeyValue)}";
 
   apiKeyHeaderArg =
-    if apiKeyValue == null then "" else ''--expand-header "${apiKeyHeader}: {{apiKey:trim}}"'';
+    if apiKeyValue == null then "" else ''--expand-header "${apiKeyHeader}: ${apiKeyTemplate}"'';
 
   otherHeaderArgs = lib.concatStringsSep " " (
     lib.mapAttrsToList (name: value: ''--header "${name}: ${value}"'') headers
   );
 
-  dataHandling = lib.optionalString (data != null || !(lib.hasPrefix "@" data)) ''
+  dataHandling = lib.optionalString (data != null && !(lib.hasPrefix "@" data)) ''
     CURL_DATA_FILE=$(mktemp)
     _CURL_CLEANUP_FILES="''${_CURL_CLEANUP_FILES:-} $CURL_DATA_FILE"
     trap 'rm -f $_CURL_CLEANUP_FILES' EXIT

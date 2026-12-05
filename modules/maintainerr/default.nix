@@ -22,12 +22,7 @@ in
   options.nixflix.maintainerr = {
     enable = mkEnableOption "Maintainerr media library maintenance tool";
 
-    package = mkOption {
-      type = types.package;
-      default = pkgs.callPackage ../../pkgs/maintainerr { };
-      defaultText = literalExpression "pkgs.callPackage ../pkgs/maintainerr { }";
-      description = "Maintainerr package to use.";
-    };
+    package = mkPackageOption pkgs "maintainerr" { };
 
     user = mkOption {
       type = types.str;
@@ -52,6 +47,22 @@ in
       type = types.port;
       default = 6246;
       description = "Port on which Maintainerr listens.";
+    };
+
+    bindAddress = mkOption {
+      type = types.str;
+      default =
+        if config.nixflix.vpn.enable && cfg.vpn.enable then
+          config.vpnNamespaces.${cfg.vpn.namespace}.namespaceAddress
+        else
+          "127.0.0.1";
+      defaultText = literalExpression ''
+        if config.nixflix.vpn.enable && config.nixflix.maintainerr.vpn.enable
+        then config.vpnNamespaces.$${config.nixflix.maintainerr.vpn.namespace}.namespaceAddress
+        else "127.0.0.1"
+      '';
+      example = "0.0.0.0";
+      description = "Address Maintainerr listens on.";
     };
 
     openFirewall = mkOption {
@@ -97,11 +108,7 @@ in
     connectionAddress = mkOption {
       type = types.str;
       readOnly = true;
-      default =
-        if config.nixflix.vpn.enable && cfg.vpn.enable then
-          config.vpnNamespaces.${cfg.vpn.namespace}.namespaceAddress
-        else
-          "127.0.0.1";
+      default = if cfg.bindAddress == "0.0.0.0" then "127.0.0.1" else cfg.bindAddress;
       description = "Address at which this service is reachable (derived).";
     };
   };
@@ -156,7 +163,7 @@ in
         environment = {
           DATA_DIR = cfg.dataDir;
           UI_PORT = toString cfg.port;
-          UI_HOSTNAME = if config.nixflix.reverseProxy.enable then "127.0.0.1" else "0.0.0.0";
+          UI_HOSTNAME = cfg.bindAddress;
           NODE_ENV = "production";
         };
 
@@ -200,6 +207,7 @@ in
             "~@swap"
             "~@privileged"
             "~@resources"
+            "@chown"
           ];
         };
       };

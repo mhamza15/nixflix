@@ -24,13 +24,15 @@ Each option is documented with:
 
 ### Media Management
 
-- [Seerr](seerr/index.md) - Requests management
+- [Seerr](seerr/index.md) - Requests management & discovery for TV/Movies
+- [Aurral](aurral/index.md) - Requests management & discovery for Music
 - [Sonarr](sonarr/index.md) - TV show management
 - [Sonarr Anime](sonarr-anime/index.md) - Anime management
 - [Radarr](radarr/index.md) - Movie management
 - [Lidarr](lidarr/index.md) - Music management
 - [Prowlarr](prowlarr/index.md) - Indexer management
 - [Maintainerr](maintainerr/index.md) - Automated media cleanup ([rules example](../examples/maintainerr-rules.md))
+- [Pinchflat](pinchflat/index.md) - YouTube media management
 
 ### Media Server
 
@@ -61,6 +63,6 @@ Each option is documented with:
 
 - [Nginx](nginx/index.md) - Nginx reverse proxy
 - [Caddy](caddy/index.md) - Caddy reverse proxy
-- [VPN](vpn/index.md) - WireGuard VPN configuration
+- [VPN](vpn/index.md) - WireGuard VPN configuration ([port forwarding example](../examples/vpn-port-forwarding.md))
 - [PostgreSQL](postgres/index.md) - Database configuration
 - [Recyclarr](recyclarr/index.md) - TRaSH guides automation

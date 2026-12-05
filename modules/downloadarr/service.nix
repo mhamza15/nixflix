@@ -52,12 +52,34 @@ let
         "categories"
         "dependencies"
         "folders"
+        "prowlarrCategoryMappings"
       ];
+      mappings = client.prowlarrCategoryMappings or { };
+      # sonarr-anime precedes sonarr: Prowlarr takes the first direct match, and 5070 is under 5000
+      mappedCategories =
+        concatMap
+          (
+            svc:
+            optional ((mappings.${svc} or [ ]) != [ ]) {
+              clientCategory = client.categories.${svc};
+              categories = mappings.${svc};
+            }
+          )
+          [
+            "sonarr-anime"
+            "sonarr"
+            "radarr"
+            "lidarr"
+          ];
     in
     if isBlackhole client then
       stripped // client.folders.${serviceName}
     else
-      stripped // { ${categoryFieldFor serviceName} = client.categories.${serviceName}; };
+      stripped
+      // {
+        ${categoryFieldFor serviceName} = client.categories.${serviceName};
+      }
+      // optionalAttrs (serviceName == "prowlarr") { categories = mappedCategories; };
 
   # A blackhole client with no folders for a service stays off that service.
   clientsFor =
